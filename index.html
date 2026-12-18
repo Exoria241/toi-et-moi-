@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Notre carte du monde 💞</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+html,body{height:100%;margin:0;font-family:-apple-system,system-ui,sans-serif}
+#map{position:absolute;inset:0}
+#bar{position:absolute;z-index:1000;top:10px;left:10px;right:10px;display:flex;gap:6px}
+#bar input{flex:1;min-width:0;padding:10px 12px;border:0;border-radius:12px;font-size:16px;box-shadow:0 2px 8px #0004}
+#bar button{border:0;border-radius:12px;padding:10px 12px;background:#e0436b;color:#fff;font-weight:600;box-shadow:0 2px 8px #0004}
+.pin{font-size:28px;filter:drop-shadow(0 2px 3px #0006);text-align:center}
+.pop{display:flex;flex-direction:column;gap:6px;min-width:200px}
+.pop input,.pop textarea,.pop select{font:inherit;font-size:15px;padding:6px;border:1px solid #ccc;border-radius:8px;width:100%;box-sizing:border-box}
+.pop button{border:0;border-radius:8px;padding:8px;background:#e0436b;color:#fff;font-weight:600}
+.pop button.d{background:#999}
+</style></head><body>
+<div id="map"></div>
+<div id="bar">
+ <input id="q" placeholder="Chercher un lieu (ville, resto…)" enterkeyhint="search">
+ <button id="go">🔍</button>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+import {getFirestore,collection,doc,setDoc,deleteDoc,onSnapshot} from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+
+/* ====== COLLE ICI TA CONFIG FIREBASE ====== */
+const firebaseConfig = {
+  apiKey: "AIzaSyAHD8UWI61qNhqbQg-sbIC7bA4M4lAf1iE",
+  authDomain: "nous-ac833.firebaseapp.com",
+  projectId: "nous-ac833",
+  storageBucket: "nous-ac833.firebasestorage.app",
+  messagingSenderId: "253667172485",
+  appId: "1:253667172485:web:c00c3b6fde2ad9f86cc9ec"
+};
+/* ========================================== */
+
+const EMOJIS=["💘","📍","⭐","🍽️","✈️","🏠","🎯","🎉"];
+let code=localStorage.getItem("code-secret")||"";
+while(code.length<4){
+  code=(prompt("Votre code secret (le même pour vous deux, 4 caractères minimum) :")||"").toLowerCase().replace(/[^a-z0-9]/g,"");
+}
+localStorage.setItem("code-secret",code);
+
+const db=getFirestore(initializeApp(firebaseConfig));
+const col=collection(db,"couples",code,"places");
+const places={}, markers={};
+
+const map=L.map("map",{worldCopyJump:true}).setView([30,10],2);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);
+
+const icon=e=>L.divIcon({className:"pin",html:e||"📍",iconSize:[34,34],iconAnchor:[17,30],popupAnchor:[0,-26]});
+const store=p=>setDoc(doc(col,p.id),p).catch(()=>alert("Enregistrement impossible, vérifie ta connexion."));
+
+function popup(p){
+ const d=document.createElement("div");d.className="pop";
+ const sel=document.createElement("select");
+ EMOJIS.forEach(e=>{const o=document.createElement("option");o.textContent=e;sel.appendChild(o)});sel.value=p.emoji||"📍";
+ const t=document.createElement("input");t.placeholder="Nom du lieu";t.value=p.title||"";
+ const dt=document.createElement("input");dt.type="date";dt.value=p.date||"";
+ const ds=document.createElement("textarea");ds.placeholder="Description, souvenir…";ds.rows=3;ds.value=p.desc||"";
+ const s=document.createElement("button");s.textContent="Enregistrer";
+ const x=document.createElement("button");x.textContent="Supprimer";x.className="d";
+ s.onclick=()=>{store({...p,emoji:sel.value,title:t.value,date:dt.value,desc:ds.value});map.closePopup()};
+ x.onclick=()=>{if(confirm("Supprimer ce lieu ?")){deleteDoc(doc(col,p.id));map.closePopup()}};
+ d.append(sel,t,dt,ds,s,x);return d;
+}
+function draw(p){
+ if(markers[p.id])map.removeLayer(markers[p.id]);
+ places[p.id]=p;
+ const m=L.marker([p.lat,p.lng],{icon:icon(p.emoji),title:p.title||""}).addTo(map);
+ m.bindPopup(()=>popup(places[p.id]));markers[p.id]=m;return m;
+}
+onSnapshot(col,snap=>{
+ snap.docChanges().forEach(c=>{
+  if(c.type==="removed"){if(markers[c.doc.id]){map.removeLayer(markers[c.doc.id]);delete markers[c.doc.id];delete places[c.doc.id]}}
+  else draw(c.doc.data());
+ });
+},()=>alert("Impossible de lire la carte. Vérifie la config Firebase et les règles."));
+
+function add(lat,lng,title){
+ const p={id:"p"+Date.now()+Math.random().toString(36).slice(2,6),lat,lng,title:title||"",desc:"",date:"",emoji:"📍"};
+ store(p);draw(p).openPopup();
+}
+map.on("click",e=>add(e.latlng.lat,e.latlng.lng));
+
+async function search(){
+ const q=document.getElementById("q").value.trim();if(!q)return;
+ try{
+  const r=await fetch("https://nominatim.openstreetmap.org/search?format=json&limit=1&q="+encodeURIComponent(q));
+  const j=await r.json();if(!j.length){alert("Lieu introuvable");return}
+  const lat=+j[0].lat,lng=+j[0].lon;map.setView([lat,lng],13);add(lat,lng,q);
+ }catch(e){alert("Recherche impossible pour le moment")}
+}
+document.getElementById("go").onclick=search;
+document.getElementById("q").onkeydown=e=>{if(e.key==="Enter")search()};
+</script></body></html>
